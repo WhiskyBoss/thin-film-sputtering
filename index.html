@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>薄膜濺鍍 Thin-Film Sputtering</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--txt:#e6edf3;--mut:#9aa7b4;--acc:#bc8cff;--acc2:#58a6ff;--good:#3fb950}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--txt);line-height:1.55}
+header{padding:22px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:1.7rem}h1 span{color:var(--acc);font-size:1.05rem}
+.sub{color:var(--mut);max-width:840px}.wrap{max-width:1100px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}h2{margin:.1em 0 .6em;font-size:1.08rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+label{display:block;font-size:.88rem;color:var(--mut);margin:10px 0 2px}label b{color:var(--txt);float:right}
+input[type=range]{width:100%;accent-color:var(--acc)}select,button{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:.95rem}
+button{cursor:pointer}button:hover,button.on{border-color:var(--acc);color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+canvas{width:100%;height:auto;display:block;background:#0a0e13;border:1px solid var(--line);border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:10px}.stat small{color:var(--mut);display:block}.stat strong{font-size:1.12rem;color:var(--acc)}
+.legend{font-size:.85rem;color:var(--mut)}code{color:var(--acc2)}
+footer{max-width:1100px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.85rem}
+@media(max-width:560px){h1{font-size:1.35rem}}
+</style>
+</head>
+<body>
+<header>
+<h1>薄膜濺鍍 <span>Thin-Film Sputtering</span></h1>
+<p class="sub">氬離子轟擊靶材，濺出原子以餘弦（cosine）分佈發射、穿過工作氣體時被散射熱化，最後沉積在基板上。以蒙地卡羅（Monte Carlo）逐顆追蹤原子，觀察壓力、靶–基距離與基板旋轉如何影響膜厚均勻性與 Thornton 區微結構。</p>
+</header>
+<main class="wrap">
+<section class="card">
+<h2>製程參數（教學模型）</h2>
+<div class="grid">
+<div>
+<label>工作壓力 P <b id="v-pressure"></b></label><input id="pressure" type="range" min="-2" max="1.3" step="0.05" value="0">
+<label>靶–基距離 L <b id="v-distance"></b></label><input id="distance" type="range" min="3" max="20" step="0.5" value="8">
+<label>離子能量 <b id="v-energy"></b></label><input id="energy" type="range" min="50" max="1500" step="10" value="500">
+</div>
+<div>
+<label>靶材半徑 <b id="v-target"></b></label><input id="target" type="range" min="2" max="10" step="0.5" value="5">
+<label>基板溫度 T<sub>s</sub>/T<sub>m</sub> <b id="v-tsub"></b></label><input id="tsub" type="range" min="0.1" max="0.9" step="0.01" value="0.3">
+<label>模擬原子數 <b id="v-n"></b></label><input id="npart" type="range" min="1000" max="30000" step="1000" value="12000">
+</div>
+</div>
+<div class="row" style="margin-top:12px">
+<button id="run">▶ 執行 Monte Carlo</button>
+<button id="rotation" class="on">基板旋轉：開</button>
+<select id="material"><option value="Cu">Cu 銅靶</option><option value="Al">Al 鋁靶</option><option value="Ti">Ti 鈦靶</option><option value="W">W 鎢靶</option></select>
+<span class="legend">旋轉把落點角度均勻化，只留下徑向膜厚分佈；關閉時可看到靶材幾何造成的方位不均。</span>
+</div>
+</section>
+
+<section class="stats" id="stats"></section>
+
+<section class="grid">
+<div class="card"><h2>原子軌跡（側視，抽樣顯示）</h2><canvas id="cv-traj" width="520" height="360"></canvas>
+<p class="legend">上方為靶材、下方為基板。壓力越高，平均自由程越短，軌跡越彎曲、越多原子被散射到腔壁或熱化。</p></div>
+<div class="card"><h2>基板膜厚圖（俯視）</h2><canvas id="cv-film" width="520" height="360"></canvas>
+<p class="legend">顏色＝相對膜厚。旋轉開啟時呈同心環；關閉時保留原始落點圖樣。</p></div>
+</section>
+
+<section class="grid">
+<div class="card"><h2>徑向膜厚分佈</h2><canvas id="cv-radial" width="520" height="320"></canvas>
+<p class="legend">以中心膜厚正規化；虛線為 ±5% 均勻性帶。加大距離或靶材通常改善均勻性，但降低沉積速率。</p></div>
+<div class="card"><h2>Thornton 區模型</h2><canvas id="cv-thornton" width="520" height="320"></canvas>
+<p class="legend" id="thornton-note"></p></div>
+</section>
+
+<section class="card"><h2>模型說明</h2>
+<p class="legend">發射：餘弦定律，μ=cosθ 的機率密度為 2μ（⟨μ⟩=2/3），方位角均勻；初始能量取 Thompson 分佈（峰值約在表面束縛能 U<sub>b</sub>/2）。輸運：自由程以指數分佈抽樣，平均自由程 λ=k<sub>B</sub>T/(√2·π·d²·P)；每次與 Ar 碰撞做等向散射並依質量比損失能量，低於熱能（~0.03 eV）視為熱化、以擴散方式隨機落點或遺失。濺鍍產率用 Sigmund 型近似 Y∝(√E−√E<sub>th</sub>)。皆為示意／教學模型，未含電漿、磁控跑道、再濺鍍與黏著係數等效應。</p>
+</section>
+</main>
+<footer>免責聲明：本頁為非營利教育用途之示意／教學模型，結果為統計近似，不得用於實際製程設計或設備操作。真空與電漿設備操作請遵循製造商手冊與實驗室安全規範。</footer>
+
+<script>
+"use strict";
+var KB=1.380649e-23;
+var MATERIALS={ /* mass amu, surface binding eV, threshold eV, yield coeff, melting K */
+ Cu:{mass:63.5,Ub:3.5,Eth:17,k:0.115,Tm:1358},
+ Al:{mass:27,Ub:3.4,Eth:13,k:0.075,Tm:933},
+ Ti:{mass:47.9,Ub:4.9,Eth:20,k:0.045,Tm:1941},
+ W:{mass:183.8,Ub:8.8,Eth:35,k:0.04,Tm:3695}};
+var GAS={mass:40,diameter:3.6e-10,temp:300}; /* Ar */
+function mulberry32(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
+ var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;
+ return((t^t>>>14)>>>0)/4294967296;};}
+/* mean free path (m) at pressure Pa */
+function meanFreePath(pressurePa,tempK){
+ if(pressurePa<=0)return Infinity;
+ return KB*(tempK||GAS.temp)/(Math.SQRT2*Math.PI*GAS.diameter*GAS.diameter*pressurePa);}
+/* cosine emission: mu=cos(theta), pdf 2mu on [0,1] -> mu=sqrt(u), mean 2/3 */
+function sampleCosineMu(rng){return Math.sqrt(rng());}
+/* Thompson energy distribution sample (eV), capped */
+function sampleThompson(rng,Ub,Emax){
+ var q=Math.sqrt(rng());var E=Ub*q/(1-q); /* CDF=[E/(E+Ub)]^2 for pdf 2*Ub*E/(E+Ub)^3 */
+ return Math.min(E,Emax||40);}
+/* Sigmund-style yield atoms/ion: Y = k*(sqrt(E)-sqrt(Eth)), k per material */
+function sputterYield(energyEv,mat){
+ var m=typeof mat==="string"?MATERIALS[mat]:mat;
+ if(energyEv<=m.Eth)return 0;
+ return m.k*(Math.sqrt(energyEv)-Math.sqrt(m.Eth));
+}
+/* Thornton zone from homologous temp and pressure (Pa) */
+function thorntonZone(tsOverTm,pressurePa){
+ var p=pressurePa;
+ if(tsOverTm>=0.5)return {zone:"3",label:"Zone 3：再結晶等軸晶粒、緻密"};
+ if(tsOverTm>=0.3&&p<2)return {zone:"2",label:"Zone 2：柱狀晶粒、晶界緻密"};
+ if(tsOverTm>=0.2&&p<1)return {zone:"T",label:"Zone T：緻密纖維狀、表面平滑"};
+ return {zone:"1",label:"Zone 1：多孔錐形柱、晶界空隙（遮蔽效應）"};
+}
+/* Monte Carlo transport. Geometry cm: target disk z=0 radius Rt emitting +z,
+   substrate plane z=L radius Rs. Returns landing stats + radial profile. */
+function simulate(opts){
+ opts=opts||{};
+ var N=opts.N||10000,seed=opts.seed==null?42:opts.seed,rng=mulberry32(seed);
+ var P=opts.pressure==null?1:opts.pressure;            /* Pa */
+ var L=(opts.distance==null?8:opts.distance)/100;      /* m */
+ var Rt=(opts.targetRadius==null?5:opts.targetRadius)/100;
+ var Rs=(opts.substrateRadius==null?7.5:opts.substrateRadius)/100;
+ var mat=MATERIALS[opts.material||"Cu"]||MATERIALS.Cu;
+ var rotation=opts.rotation!==false;
+ var lambda=meanFreePath(P);
+ var gridN=25,grid=new Array(gridN*gridN).fill(0);
+ var radialBins=15,radial=new Array(radialBins).fill(0),radialArea=[];
+ for(var b=0;b<radialBins;b++){var r1=Rs*b/radialBins,r2=Rs*(b+1)/radialBins;
+  radialArea.push(Math.PI*(r2*r2-r1*r1));}
+ var landed=0,lost=0,thermalized=0,collisions=0,energySum=0,traj=[];
+ var massRatio=mat.mass/GAS.mass;
+ /* mean retained energy fraction per elastic collision (isotropic CM approx) */
+ var retain=(massRatio*massRatio+1)/Math.pow(massRatio+1,2);
+ for(var i=0;i<N;i++){
+  var rr=Rt*Math.sqrt(rng()),phi0=2*Math.PI*rng();
+  var x=rr*Math.cos(phi0),y=rr*Math.sin(phi0),z=0;
+  var mu=sampleCosineMu(rng),st=Math.sqrt(Math.max(0,1-mu*mu)),phi=2*Math.PI*rng();
+  var dx=st*Math.cos(phi),dy=st*Math.sin(phi),dz=mu;
+  var E=sampleThompson(rng,mat.Ub,40),alive=true,path=(traj.length<60)?[[x,z]]:null;
+  for(var step=0;step<400;step++){
+   var free=isFinite(lambda)?-lambda*Math.log(1-rng()):Infinity;
+   var tSub=dz>1e-9?(L-z)/dz:Infinity;
+   if(tSub<=free){x+=dx*tSub;y+=dy*tSub;z=L;break;}
+   if(!isFinite(free)){alive=false;break;}
+   x+=dx*free;y+=dy*free;z+=dz*free;collisions++;
+   if(path&&path.length<40)path.push([x,z]);
+   E*=retain*(0.6+0.8*rng());
+   if(E<0.03){thermalized++; /* thermalised: random-walk drift, often lost */
+     if(rng()<0.7){alive=false;break;}
+     x+=(rng()-0.5)*L;y+=(rng()-0.5)*L;z=L;E=0.03;break;}
+   if(z<0||Math.sqrt(x*x+y*y)>0.35){alive=false;break;} /* back to target / wall */
+   var cmu=2*rng()-1,cst=Math.sqrt(Math.max(0,1-cmu*cmu)),cphi=2*Math.PI*rng();
+   dx=cst*Math.cos(cphi);dy=cst*Math.sin(cphi);dz=cmu;
+  }
+  if(path){path.push([x,z]);traj.push(path);}
+  if(!alive||z<L-1e-9){lost++;continue;}
+  var rad=Math.sqrt(x*x+y*y);
+  if(rad>Rs){lost++;continue;}
+  landed++;energySum+=E;
+  var ang=Math.atan2(y,x);
+  if(rotation)ang=2*Math.PI*rng(); /* rotation averages azimuth */
+  var gx=x,gy=y;
+  if(rotation){gx=rad*Math.cos(ang);gy=rad*Math.sin(ang);}
+  var gi=Math.floor((gx/Rs*0.5+0.5)*gridN),gj=Math.floor((gy/Rs*0.5+0.5)*gridN);
+  if(gi>=0&&gi<gridN&&gj>=0&&gj<gridN)grid[gj*gridN+gi]++;
+  radial[Math.min(radialBins-1,Math.floor(rad/Rs*radialBins))]++;
+ }
+ var profile=radial.map(function(c,i){return radialArea[i]>0?c/radialArea[i]:0;});
+ var center=profile[0]||1;
+ var rel=profile.map(function(v){return v/center;});
+ /* uniformity over inner 80% radius: std/mean of relative profile */
+ var inner=rel.slice(0,Math.floor(radialBins*0.8));
+ var mean=inner.reduce(function(a,v){return a+v;},0)/inner.length;
+ var sd=Math.sqrt(inner.reduce(function(a,v){return a+(v-mean)*(v-mean);},0)/inner.length);
+ return {N:N,landed:landed,lost:lost,landedFraction:landed/N,thermalized:thermalized,
+  meanCollisions:collisions/N,meanLandingEnergy:landed?energySum/landed:0,
+  lambdaCm:isFinite(lambda)?lambda*100:Infinity,grid:grid,gridN:gridN,
+  radialProfile:rel,uniformity:mean?sd/mean:0,centerEdge:rel[rel.length-1],
+  trajectories:traj,rotation:rotation};
+}
+
+/* ---------- UI ---------- */
+function $(id){return document.getElementById(id);}
+function ctxOf(id){var cv=$(id);if(!cv||!cv.getContext)return null;try{return cv.getContext("2d");}catch(e){return null;}}
+var rotation=true,last=null;
+function fmt(x){if(!isFinite(x))return "∞";if(x!==0&&(Math.abs(x)<0.01||Math.abs(x)>=1e5))return x.toExponential(2);
+ return x.toPrecision(3).replace(/\.?0+$/,"");}
+function run(){
+ var P=Math.pow(10,+$("pressure").value),L=+$("distance").value,E=+$("energy").value,
+     Rt=+$("target").value,ts=+$("tsub").value,N=+$("npart").value,matKey=$("material").value;
+ $("v-pressure").textContent=fmt(P)+" Pa";
+ $("v-distance").textContent=L+" cm";$("v-energy").textContent=E+" eV";
+ $("v-target").textContent=Rt+" cm";$("v-tsub").textContent=ts.toFixed(2);
+ $("v-n").textContent=N;
+ last=simulate({N:N,seed:(Math.random()*1e9)|0,pressure:P,distance:L,targetRadius:Rt,
+   material:matKey,rotation:rotation});
+ var zone=thorntonZone(ts,P),y=sputterYield(E,matKey);
+ var stats=[["平均自由程 λ",fmt(last.lambdaCm)+" cm"],["到達基板比例",(last.landedFraction*100).toFixed(1)+" %"],
+  ["平均碰撞次數",last.meanCollisions.toFixed(2)],["平均入射能量",fmt(last.meanLandingEnergy)+" eV"],
+  ["濺鍍產率 Y",y.toFixed(2)+" 原子/離子"],["膜厚不均勻度 σ/μ（r<0.8R）",(last.uniformity*100).toFixed(1)+" %"],
+  ["邊緣/中心膜厚",last.centerEdge.toFixed(2)],["Thornton 區","Zone "+zone.zone]];
+ $("stats").innerHTML=stats.map(function(s){return '<div class="stat"><small>'+s[0]+"</small><strong>"+s[1]+"</strong></div>";}).join("");
+ $("thornton-note").textContent=zone.label+"（T_s/T_m="+ts.toFixed(2)+"，P="+fmt(P)+" Pa）。壓力升高或溫度降低使結構往 Zone 1 的多孔柱狀移動。";
+ drawTraj(L,Rt);drawFilm();drawRadial();drawThornton(ts,P);
+}
+function drawTraj(L,Rt){var ctx=ctxOf("cv-traj");if(!ctx||!last)return;
+ var W=520,H=360;ctx.clearRect(0,0,W,H);
+ var X=function(x){return W/2+x*100*22;},Y=function(z){return 40+z*100*(H-90)/L;};
+ ctx.fillStyle="#bc8cff";ctx.fillRect(X(-Rt/100),30,Rt*2*22,8);
+ ctx.fillStyle="#9aa7b4";ctx.fillText("靶材",X(-Rt/100),24);
+ ctx.fillStyle="#58a6ff";ctx.fillRect(X(-0.075),Y(L/100),0.15*100*22,8);
+ ctx.fillText("基板",X(-0.075),Y(L/100)+22);
+ last.trajectories.forEach(function(p,i){ctx.strokeStyle=i%3?"rgba(188,140,255,.45)":"rgba(88,166,255,.55)";
+  ctx.lineWidth=1;ctx.beginPath();p.forEach(function(pt,j){var x=X(pt[0]),y=Y(pt[1]);
+   j?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();});}
+function drawFilm(){var ctx=ctxOf("cv-film");if(!ctx||!last)return;
+ var W=520,H=360;ctx.clearRect(0,0,W,H);
+ var n=last.gridN,max=Math.max.apply(null,last.grid.concat([1])),cell=Math.min(W,H-20)/n;
+ var ox=(W-cell*n)/2,oy=10;
+ for(var j=0;j<n;j++)for(var i=0;i<n;i++){var v=last.grid[j*n+i]/max;
+  var dx=(i+0.5)/n-0.5,dy=(j+0.5)/n-0.5;if(dx*dx+dy*dy>0.25)continue;
+  ctx.fillStyle="rgb("+Math.round(30+225*v)+","+Math.round(20+120*v)+","+Math.round(80+60*(1-v))+")";
+  ctx.fillRect(ox+i*cell,oy+j*cell,cell+1,cell+1);}
+ ctx.strokeStyle="#9aa7b4";ctx.beginPath();ctx.arc(W/2,oy+cell*n/2,cell*n/2,0,7);ctx.stroke();
+ ctx.fillStyle="#e6edf3";ctx.fillText(rotation?"旋轉開：同心環分佈":"旋轉關：原始落點圖樣",14,H-8);}
+function drawRadial(){var ctx=ctxOf("cv-radial");if(!ctx||!last)return;
+ var W=520,H=320;ctx.clearRect(0,0,W,H);
+ var prof=last.radialProfile,yMax=Math.max(1.2,Math.max.apply(null,prof)*1.1);
+ var X=function(i){return 48+(W-64)*i/(prof.length-1);},Y=function(v){return 14+(H-52)*(1-v/yMax);};
+ ctx.strokeStyle="#30363d";ctx.strokeRect(48,14,W-64,H-52);
+ ctx.fillStyle="#9aa7b4";ctx.font="11px system-ui";
+ ctx.fillText("r / R",W/2,H-6);ctx.fillText("相對膜厚",6,20);
+ [0.95,1.05].forEach(function(v){ctx.strokeStyle="#3fb950";ctx.setLineDash([4,4]);
+  ctx.beginPath();ctx.moveTo(48,Y(v));ctx.lineTo(W-16,Y(v));ctx.stroke();ctx.setLineDash([]);});
+ ctx.strokeStyle="#bc8cff";ctx.lineWidth=2.5;ctx.beginPath();
+ prof.forEach(function(v,i){i?ctx.lineTo(X(i),Y(v)):ctx.moveTo(X(i),Y(v));});ctx.stroke();
+ prof.forEach(function(v,i){ctx.fillStyle="#bc8cff";ctx.beginPath();ctx.arc(X(i),Y(v),3,0,7);ctx.fill();});}
+function drawThornton(ts,P){var ctx=ctxOf("cv-thornton");if(!ctx)return;
+ var W=520,H=320;ctx.clearRect(0,0,W,H);
+ var cols=56,rows=40,cw=(W-64)/cols,ch=(H-52)/rows;
+ var colors={"1":"#da3633","T":"#d29922","2":"#3fb950","3":"#58a6ff"};
+ for(var i=0;i<cols;i++)for(var j=0;j<rows;j++){
+  var t=0.1+0.8*(i+0.5)/cols,p=Math.pow(10,1.3-3.3*(j+0.5)/rows);
+  ctx.fillStyle=colors[thorntonZone(t,p).zone];ctx.globalAlpha=0.55;
+  ctx.fillRect(48+i*cw,14+j*ch,cw+1,ch+1);}
+ ctx.globalAlpha=1;ctx.strokeStyle="#30363d";ctx.strokeRect(48,14,W-64,H-52);
+ ctx.fillStyle="#e6edf3";ctx.font="12px system-ui";
+ ctx.fillText("Zone 1",60,40);ctx.fillText("Zone T",150,H-70);ctx.fillText("Zone 2",250,H-70);ctx.fillText("Zone 3",W-90,H-70);
+ ctx.fillStyle="#9aa7b4";ctx.fillText("T_s / T_m →",W/2-30,H-6);
+ ctx.save();ctx.translate(14,H/2);ctx.rotate(-Math.PI/2);ctx.fillText("壓力 P (Pa) →",-40,0);ctx.restore();
+ var px=48+(W-64)*(ts-0.1)/0.8,py=14+(H-52)*(1.3-Math.log10(P))/3.3;
+ ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,7,0,7);ctx.stroke();}
+$("run").addEventListener("click",run);
+$("rotation").addEventListener("click",function(){rotation=!rotation;
+ this.textContent="基板旋轉："+(rotation?"開":"關");this.classList.toggle("on",rotation);run();});
+["pressure","distance","energy","target","tsub","npart","material"].forEach(function(id){
+ $(id).addEventListener("change",run);});
+run();
+window.__app={MATERIALS:MATERIALS,meanFreePath:meanFreePath,sampleCosineMu:sampleCosineMu,
+ sampleThompson:sampleThompson,sputterYield:sputterYield,thorntonZone:thorntonZone,
+ simulate:simulate,mulberry32:mulberry32};
+</script>
+</body>
+</html>
